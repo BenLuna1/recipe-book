@@ -207,16 +207,18 @@
     cursor:pointer;
     transition: box-shadow .15s, transform .1s;
   }
-  .test-bar{ margin:14px 0 6px 0; padding:10px 12px; border:1px dashed var(--accent); border-radius:var(--radius-m); background:rgba(86,124,141,0.06); }
-  .test-bar-row{ display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; }
-  .test-bar-title{ font-weight:700; color:var(--accent-deep); font-size:14px; }
-  .test-bar-sub{ font-size:12px; color:var(--ink-faint); }
-  .test-bar-hint{ font-size:12px; color:var(--ink-faint); margin-top:4px; }
-  .test-note{ width:100%; box-sizing:border-box; margin-top:8px; padding:7px 10px; border:1px solid var(--hairline-strong); border-radius:10px; background:var(--paper-raised); color:var(--ink); font-size:14px; }
-  .test-bar-actions{ display:flex; gap:8px; margin-top:8px; }
-  .test-start-btn, .test-hist-btn{ border:1px solid var(--accent); background:none; color:var(--accent-deep); border-radius:999px; padding:5px 12px; font-size:12.5px; margin-top:6px; }
-  .test-bar-actions .test-start-btn, .test-bar-actions .test-hist-btn{ margin-top:0; }
-  .test-start-btn{ background:var(--accent); color:var(--on-accent); }
+  .test-bar{ margin:12px 0 4px 0; padding:6px 10px; border:1px dashed var(--accent); border-radius:var(--radius-m); background:rgba(86,124,141,0.06); }
+  .test-bar-row{ display:flex; align-items:center; gap:6px 8px; flex-wrap:wrap; }
+  .test-bar-title{ font-weight:700; color:var(--accent-deep); font-size:13.5px; }
+  .test-bar-sub{ font-size:11.5px; color:var(--ink-faint); }
+  .test-chips{ display:flex; gap:4px; margin-left:auto; }
+  .test-chip{ min-width:24px; height:24px; padding:0 6px; border:1px solid var(--hairline-strong); border-radius:999px; background:none; color:var(--ink-soft); font-size:12px; }
+  .test-chip-cur{ border-style:dashed; }
+  .test-chip.active{ background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+  .test-log-btn{ border:none; background:var(--accent); color:var(--on-accent); border-radius:999px; padding:5px 12px; font-size:12.5px; white-space:nowrap; }
+  .test-note-btn{ border:1px solid var(--hairline-strong); background:none; border-radius:999px; width:28px; height:24px; font-size:12px; padding:0; position:relative; }
+  .test-note-btn.has-note::after{ content:''; position:absolute; top:-2px; right:-2px; width:8px; height:8px; border-radius:50%; background:var(--accent); }
+  .test-note{ width:100%; box-sizing:border-box; margin-top:6px; padding:7px 10px; border:1px solid var(--hairline-strong); border-radius:10px; background:var(--paper-raised); color:var(--ink); font-size:14px; }
   .chg-old{ text-decoration:line-through; color:var(--ink-faint); opacity:0.85; font-size:0.92em; }
   .chg-old-block{ margin-top:2px; }
   .chg-ghost{ opacity:0.8; }
@@ -909,7 +911,7 @@
 /* =========================================================
    CONSTANTS
 ========================================================= */
-const APP_VERSION = "v70";
+const APP_VERSION = "v71";
 const DEFAULT_CATEGORIES = ["Dessert","Dinner","Bites","Drinks","Side Dishes","Batch Cooking"];
 const ACCENTS = ["#567C8D","#7A6C9D","#B08968","#6A8F85","#C07F7A","#5B6F99","#8C9A5B","#A8956F"];
 const OVEN_SETTINGS = ["With fan","Without fan","Turbo","Airfry","Other"];
@@ -1049,6 +1051,8 @@ let state = {
   view: "home",
   activeCategory: "All",
   showComponents: false,
+  viewTest: null,
+  testNoteOpen: false,
   viewMode: "tile",
   recipeId: null,
   isNew: false,
@@ -1750,7 +1754,7 @@ function addNewRecipe(){
   state.isNew = true;
   state.isEditing = true;
   state.currentYield = null;
-  state.currentMultiplier = null;
+  state.currentMultiplier = null; state.viewTest = null; state.testNoteOpen = false;
   state.view = 'recipe';
   render();
 }
@@ -1767,7 +1771,7 @@ function openRecipe(id, origin){
   state.isEditing = false;
   state.editSnapshot = null;
   state.currentYield = null;
-  state.currentMultiplier = null;
+  state.currentMultiplier = null; state.viewTest = null; state.testNoteOpen = false;
   state.recipeOrigin = origin || 'home';
   const r = data.recipes.find(x=>x.id===id);
   if(r) r.activeVariant = (sp.vid && (r.variants||[]).some(v=>v.id===sp.vid)) ? sp.vid : 'standard';
@@ -2512,7 +2516,7 @@ function switchToTab(recipeId){
   state.isEditing = false;
   state.editSnapshot = null;
   state.currentYield = null;
-  state.currentMultiplier = null;
+  state.currentMultiplier = null; state.viewTest = null; state.testNoteOpen = false;
   const r = data.recipes.find(x=>x.id===recipeId);
   if(r) r.activeVariant = 'standard';
   setBookContext(recipeId);
@@ -3555,27 +3559,52 @@ function LP(r){
   });
 }
 /* ---------- Test iterations (recipes marked Testing) ----------
-   Each variant/base keeps `tests`: [{n, at, note, start:{ing, ins}}]. `start` is a snapshot of the
-   ingredients and steps when that test began. The card shows the current recipe against the latest
-   test's snapshot: new value normal, old value struck through and grayed. */
+   `tests` (on the base recipe or the active variant) holds LOGGED tests: [{n, at, note, snap}].
+   `snap` is the recipe (ingredients, steps, oven) as it was when that test was logged.
+   The test in progress is number tests.length+1; the card shows the current recipe against the last
+   logged snapshot (new value normal, old value struck through). Test 1 has nothing to compare with. */
 function testHolder(r){ r = rawOf(r); return activeVariantObj(r) || r; }
-function testsOf(r){ const h = testHolder(r); if(!Array.isArray(h.tests)) h.tests = []; return h.tests; }
+function testsOf(r){
+  const h = testHolder(r);
+  if(!Array.isArray(h.tests)) h.tests = [];
+  h.tests.forEach((t, i)=>{ if(t.start && !t.snap){ t.snap = t.start; delete t.start; } t.n = i+1; });   // v70 -> v71
+  return h.tests;
+}
 function ingAmt(i){ return (i.amount === '' || i.amount == null || isNaN(i.amount)) ? null : Number(i.amount); }
-function takeTestBase(r){
-  const ing = {}, ins = {};
-  activeIngredientGroups(r).forEach(g=>(g.items||[]).forEach(i=>{ ing[i.id] = { n:i.name||'', a:ingAmt(i), u:i.unit||'', o:!!i.optional, g:g.id, gn:g.name||'' }; }));
-  activeInstructionGroups(r).forEach(g=>(g.items||[]).forEach(i=>{ ins[i.id] = { t:i.text||'', g:g.id, gn:g.name||'' }; }));
-  return { ing, ins };
+function takeTestSnap(r){
+  const ing = {}, ins = {}, ingGroups = [], insGroups = [];
+  activeIngredientGroups(r).forEach(g=>{
+    ingGroups.push({ id:g.id, name:g.name||'', cid:g.cid||null, src:g.src?{...g.src}:null, items:(g.items||[]).map(i=>i.id) });
+    (g.items||[]).forEach(i=>{ ing[i.id] = { n:i.name||'', a:ingAmt(i), u:i.unit||'', o:!!i.optional, g:g.id }; });
+  });
+  activeInstructionGroups(r).forEach(g=>{
+    insGroups.push({ id:g.id, name:g.name||'', cid:g.cid||null, src:g.src?{...g.src}:null, items:(g.items||[]).map(i=>i.id) });
+    (g.items||[]).forEach(i=>{ ins[i.id] = { t:i.text||'', g:g.id }; });
+  });
+  const oven = (activeOvenRows(r)||[]).map(o=>({ id:o.id, label:o.label||'', cid:o.cid||null, temp:o.temp==null?null:o.temp, tempUnit:o.tempUnit||'C', time:o.time==null?null:o.time, timeUnit:o.timeUnit||'min', setting:o.setting||'', settingOther:o.settingOther||'' }));
+  return { ing, ins, ingGroups, insGroups, oven };
 }
-function currentTestBase(r){
-  if(!r.testing) return null;
-  const t = testsOf(r);
-  return t.length ? t[t.length-1].start : null;
+/* Turn a snapshot back into group/row objects the normal renderers can draw. */
+function snapView(snap){
+  const mkGroups = (groups, map, kind)=>{
+    let gs = groups;
+    if(!gs){   // older snapshot without group order: rebuild from item -> group links
+      const byG = {}; Object.keys(map).forEach(id=>{ (byG[map[id].g] = byG[map[id].g] || []).push(id); });
+      gs = Object.keys(byG).map(gid=>({ id:gid, name:'', items:byG[gid] }));
+    }
+    return gs.map(g=>({ id:g.id, name:g.name||'', cid:g.cid||null, src:g.src||null, items:(g.items||[]).filter(id=>map[id]).map(id=>{
+      const x = map[id];
+      return kind === 'ing' ? { id, name:x.n, amount:x.a, unit:x.u, optional:x.o, checked:false } : { id, text:x.t, images:[], checked:false };
+    }) }));
+  };
+  return { ingGroups: mkGroups(snap.ingGroups, snap.ing, 'ing'), insGroups: mkGroups(snap.insGroups, snap.ins, 'ins'), oven: snap.oven || [] };
 }
-/* Compare a snapshot to the current ingredients/steps (or to another snapshot `to`). */
-function diffTest(r, base, to){
-  const cur = to || takeTestBase(r);
-  const out = { ingChanged:{}, ingNew:{}, ingRemoved:[], insChanged:{}, insNew:{}, insRemoved:[] };
+function ovenVals(o){
+  const fn = o.setting === 'Other' ? (o.settingOther||'Other') : (o.setting||'');
+  return { temp: o.temp ? `${o.temp}°${o.tempUnit||'C'}` : '', fn, time: o.time ? `${o.time} ${o.timeUnit||'min'}` : '' };
+}
+function diffTest(base, cur){
+  const out = { ingChanged:{}, ingNew:{}, ingRemoved:[], insChanged:{}, insNew:{}, insRemoved:[], ovenChanged:{}, ovenNew:{}, ovenRemoved:[], _cur:cur };
   Object.keys(cur.ing).forEach(id=>{
     const c = cur.ing[id], b = base.ing[id];
     if(!b){ if(c.n.trim() || c.a !== null) out.ingNew[id] = c; return; }
@@ -3588,84 +3617,91 @@ function diffTest(r, base, to){
     if(c.t !== b.t) out.insChanged[id] = b;
   });
   Object.keys(base.ins).forEach(id=>{ if(!cur.ins[id]) out.insRemoved.push({ id, ...base.ins[id] }); });
+  const bo = {}; (base.oven||[]).forEach(o=>bo[o.id] = o);
+  const co = {}; (cur.oven||[]).forEach(o=>co[o.id] = o);
+  (cur.oven||[]).forEach(o=>{
+    const b = bo[o.id];
+    if(!b){ if(o.temp || o.time) out.ovenNew[o.id] = o; return; }
+    const x = ovenVals(o), y = ovenVals(b);
+    if(x.temp !== y.temp || x.fn !== y.fn || x.time !== y.time) out.ovenChanged[o.id] = b;
+  });
+  (base.oven||[]).forEach(o=>{ if(!co[o.id] && (o.temp || o.time)) out.ovenRemoved.push(o); });
   return out;
 }
 function diffCount(d){
   return Object.keys(d.ingChanged).length + Object.keys(d.ingNew).length + d.ingRemoved.length
-       + Object.keys(d.insChanged).length + Object.keys(d.insNew).length + d.insRemoved.length;
+       + Object.keys(d.insChanged).length + Object.keys(d.insNew).length + d.insRemoved.length
+       + Object.keys(d.ovenChanged).length + Object.keys(d.ovenNew).length + d.ovenRemoved.length;
+}
+/* What the recipe view should draw: null (plain), or {past, groups.., td}. */
+function testCtx(r, editing){
+  if(editing || !r.testing) return null;
+  const tests = testsOf(r), m = tests.length;
+  let v = state.viewTest; if(!v || v < 1 || v > m) v = null;
+  if(v){
+    const snap = tests[v-1].snap, base = v > 1 ? tests[v-2].snap : null;
+    return { past:true, v, ...snapView(snap), td: base ? diffTest(base, snap) : null };
+  }
+  return { past:false, v:null, td: m ? diffTest(tests[m-1].snap, takeTestSnap(r)) : null };
 }
 function fmtAmtUnit(a, u, factor){ return (a === null ? '' : formatAmount(a * (factor||1))) + (u ? ' ' + u : ''); }
 function shortDate(t){ try{ return new Date(t).toLocaleDateString(undefined, { day:'numeric', month:'short' }); }catch(e){ return ''; } }
 function testBarHTML(r){
   if(!r.testing) return '';
-  const tests = testsOf(r);
-  const cur = tests[tests.length-1];
-  if(!cur){
-    return `<div class="test-bar"><div class="test-bar-row"><span class="test-bar-title">Testing</span><button class="test-start-btn" data-test-start>Start Test #1</button></div><div class="test-bar-hint">Starts tracking your changes to ingredients and steps.</div></div>`;
-  }
-  const changes = diffCount(diffTest(r, cur.start));
+  const tests = testsOf(r), m = tests.length, cur = m + 1;
+  let v = state.viewTest; if(!v || v < 1 || v > m) v = null;
+  const C = testCtx(r, false);
+  const nCh = (C && C.td) ? diffCount(C.td) : 0;
+  const chips = tests.map(t=>`<button class="test-chip${v===t.n?' active':''}" data-test-view="${t.n}" title="Test ${t.n}">${t.n}</button>`).join('')
+    + `<button class="test-chip test-chip-cur${!v?' active':''}" data-test-view="0" title="Test ${cur} (in progress)">${cur}</button>`;
+  const sub = v ? `logged ${escHtml(shortDate(tests[v-1].at))} · read-only`
+                : (m ? `${nCh} change${nCh===1?'':'s'}` : 'in progress');
+  const note = v ? (tests[v-1].note || '') : '';
   return `<div class="test-bar">
-    <div class="test-bar-row"><span class="test-bar-title">Test #${cur.n}</span><span class="test-bar-sub">since ${escHtml(shortDate(cur.at))} · ${changes} change${changes===1?'':'s'}</span></div>
-    <input type="text" class="test-note" data-test-note placeholder="Note for this test (e.g. too sweet)" value="${escAttr(cur.note||'')}" />
-    <div class="test-bar-actions"><button class="test-start-btn" data-test-start>Start Test #${cur.n+1}</button><button class="test-hist-btn" data-test-history>History</button></div>
+    <div class="test-bar-row">
+      <span class="test-bar-title">Test ${v || cur}</span>
+      <span class="test-bar-sub">${sub}</span>
+      <span class="test-chips">${chips}</span>
+      ${v ? `<button class="test-note-btn${note?' has-note':''}" data-test-notebtn title="Note for Test ${v}" aria-label="Note">💬</button>`
+          : `<button class="test-log-btn" data-test-log>Log Test ${cur}</button>`}
+    </div>
+    ${(v && state.testNoteOpen) ? `<input type="text" class="test-note" data-test-note placeholder="Note for Test ${v}" value="${escAttr(note)}" />` : ''}
   </div>`;
 }
-function wireTestBar(r){
-  document.querySelectorAll('[data-test-start]').forEach(btn=>btn.addEventListener('click', ()=>{
-    const tests = testsOf(r);
-    const cur = tests[tests.length-1];
-    if(cur && diffCount(diffTest(r, cur.start)) === 0 && !(cur.note||'').trim()){
-      if(!confirm(`Test #${cur.n} has no changes or note yet. Start Test #${cur.n+1} anyway?`)) return;
-    }
-    tests.push({ n: tests.length+1, at: Date.now(), note: '', start: takeTestBase(r) });
-    markDirty();
-    refreshBody(r);
-  }));
-  document.querySelectorAll('[data-test-note]').forEach(inp=>inp.addEventListener('input', ()=>{
-    const tests = testsOf(r); const cur = tests[tests.length-1];
-    if(cur){ cur.note = inp.value; markDirty(); }
-  }));
-  document.querySelectorAll('[data-test-history]').forEach(btn=>btn.addEventListener('click', ()=> openTestHistory(r)));
-}
-function testChangeLines(base, d){
-  const lines = [];
-  const nm = x => escHtml((x.n||'').trim() || 'ingredient');
-  Object.keys(d.ingChanged).forEach(id=>{
-    const b = d.ingChanged[id], c = d._cur.ing[id];
-    const parts = [];
-    if(c.a !== b.a || c.u !== b.u) parts.push(`${escHtml(fmtAmtUnit(b.a,b.u)||'—')} → ${escHtml(fmtAmtUnit(c.a,c.u)||'—')}`);
-    if(c.n !== b.n) parts.push(`renamed from “${escHtml(b.n)}”`);
-    if(c.o !== b.o) parts.push(c.o ? 'now optional' : 'no longer optional');
-    lines.push(`<b>${nm(c)}</b>: ${parts.join(', ')}`);
-  });
-  Object.keys(d.ingNew).forEach(id=>{ const c = d.ingNew[id]; lines.push(`Added: <b>${nm(c)}</b> ${escHtml(fmtAmtUnit(c.a,c.u))}`); });
-  d.ingRemoved.forEach(b=> lines.push(`Removed: <b>${nm(b)}</b> ${escHtml(fmtAmtUnit(b.a,b.u))}`));
-  const cut = t => { t = String(t).replace(/\*\*|__|\[\[[^\]:]*:?|\]\]/g,''); return escHtml(t.length > 110 ? t.slice(0,110) + '…' : t); };
-  Object.keys(d.insChanged).forEach(id=> lines.push(`Step edited: <span class="chg-old">${cut(d.insChanged[id].t)}</span> → ${cut(d._cur.ins[id].t)}`));
-  Object.keys(d.insNew).forEach(id=> lines.push(`Step added: ${cut(d.insNew[id].t)}`));
-  d.insRemoved.forEach(b=> lines.push(`Step removed: <span class="chg-old">${cut(b.t)}</span>`));
-  return lines;
-}
-function openTestHistory(r){
-  const tests = testsOf(r);
-  const live = takeTestBase(r);
+function openLogTestModal(r){
+  const tests = testsOf(r), cur = tests.length + 1;
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
-  const items = tests.map((t, i)=>{
-    const endSnap = (i < tests.length-1) ? tests[i+1].start : live;
-    const d = diffTest(r, t.start, endSnap); d._cur = endSnap;
-    const lines = testChangeLines(t.start, d);
-    return `<div class="test-hist-item">
-      <div class="test-hist-head"><b>Test #${t.n}</b> <span class="test-bar-sub">${escHtml(shortDate(t.at))}${i===tests.length-1?' · current':''}</span></div>
-      ${t.note ? `<div class="test-hist-note">${escHtml(t.note)}</div>` : ''}
-      ${lines.length ? `<ul class="test-hist-list">${lines.map(l=>`<li>${l}</li>`).join('')}</ul>` : `<div class="test-bar-sub">${i===0 && i===tests.length-1 ? 'No changes yet.' : 'No changes recorded.'}</div>`}
-    </div>`;
-  }).reverse().join('');
-  backdrop.innerHTML = `<div class="modal"><h3>Test history</h3><div class="test-hist">${items || '<p class="hint">No tests yet.</p>'}</div><p class="hint">Each test lists what changed while it was running, compared with how the recipe looked when it started.</p><button class="modal-close" id="closeModal">Done</button></div>`;
+  backdrop.innerHTML = `<div class="modal"><h3>Log Test ${cur}</h3>
+    <p class="hint" style="margin-top:0;">How did Test ${cur} go? Once logged, Test ${cur} is locked in and you're on Test ${cur+1}. Any changes from here count toward Test ${cur+1}.</p>
+    <textarea id="logTestNote" rows="3" placeholder="Notes (optional) — e.g. too sweet, bake 2 min less" style="width:100%;box-sizing:border-box;"></textarea>
+    <div style="display:flex;gap:8px;margin-top:12px;"><button class="modal-close" id="logTestCancel" style="flex:1;">Cancel</button><button class="modal-close" id="logTestSave" style="flex:1;font-weight:700;">Log Test ${cur}</button></div></div>`;
   removeAllModals();
   document.body.appendChild(backdrop);
-  backdrop.querySelector('#closeModal').addEventListener('click', ()=> backdrop.remove());
+  const ta = backdrop.querySelector('#logTestNote'); setTimeout(()=>ta.focus(), 50);
+  backdrop.querySelector('#logTestCancel').addEventListener('click', ()=> backdrop.remove());
   backdrop.addEventListener('click', e=>{ if(e.target === backdrop) backdrop.remove(); });
+  backdrop.querySelector('#logTestSave').addEventListener('click', ()=>{
+    tests.push({ n: cur, at: Date.now(), note: ta.value.trim(), snap: takeTestSnap(r) });
+    markDirty();
+    backdrop.remove();
+    state.viewTest = null; state.testNoteOpen = false;
+    refreshBody(r);
+  });
+}
+function wireTestBar(r){
+  document.querySelectorAll('[data-test-log]').forEach(btn=>btn.addEventListener('click', ()=> openLogTestModal(r)));
+  document.querySelectorAll('[data-test-view]').forEach(btn=>btn.addEventListener('click', ()=>{
+    const n = +btn.dataset.testView; state.viewTest = n || null; state.testNoteOpen = false; refreshBody(r);
+  }));
+  document.querySelectorAll('[data-test-notebtn]').forEach(btn=>btn.addEventListener('click', ()=>{ state.testNoteOpen = !state.testNoteOpen; refreshBody(r); }));
+  document.querySelectorAll('[data-test-note]').forEach(inp=>{
+    inp.addEventListener('input', ()=>{
+      const t = testsOf(r)[(state.viewTest||0)-1];
+      if(t){ t.note = inp.value; markDirty(); }
+    });
+    inp.focus();
+  });
 }
 function activeVariantObj(r){
   if(r.activeVariant === 'standard') return null;
@@ -4122,6 +4158,7 @@ function handleToggleArchive(r){
 
 function handleEdit(r){
   r = rawOf(r);
+  state.viewTest = null; state.testNoteOpen = false;
   state.editSnapshot = deepClone(r);
   state.isEditing = true;
   state.view = 'recipe';
@@ -4148,7 +4185,7 @@ function handleCancel(r){
   state.editSnapshot = null;
   state.isEditing = false;
   state.currentYield = null;
-  state.currentMultiplier = null;
+  state.currentMultiplier = null; state.viewTest = null; state.testNoteOpen = false;
   saveLocal();
   setBookContext(r.id);
   state.view = 'book';
@@ -4233,7 +4270,7 @@ function duplicateRecipe(r){
   state.editSnapshot = deepClone(clone);
   state.isEditing = true;
   state.currentYield = null;
-  state.currentMultiplier = null;
+  state.currentMultiplier = null; state.viewTest = null; state.testNoteOpen = false;
   state.view = 'recipe';
   render();
 }
@@ -4753,6 +4790,7 @@ function wireYieldAndVariant(r, editing){
   document.querySelectorAll('.variant-pill[data-variant]').forEach(btn=>{
     btn.addEventListener('click', ()=>{
       r.activeVariant = btn.dataset.variant;
+      state.viewTest = null; state.testNoteOpen = false;
       refreshBody(r);
     });
   });
@@ -4892,16 +4930,21 @@ function wireItemMoves(r, kind, groups){
 }
 function componentOvenRows(r, cid){ return activeOvenRows(r).filter(o=>o.cid===cid && (o.temp||o.time)); }
 function componentOvenHTML(r, cid){
-  const rows = componentOvenRows(r, cid);
-  if(!rows.length) return '';
+  const C = testCtx(r, state.isEditing);
+  const rows = (C && C.past) ? C.oven.filter(o=>o.cid===cid && (o.temp||o.time)) : componentOvenRows(r, cid);
+  const td = C ? C.td : null;
+  const ghosts = td ? td.ovenRemoved.filter(o=>o.cid===cid) : [];
+  if(!rows.length && !ghosts.length) return '';
   return rows.map(o=>{
-    const fn = o.setting==='Other' ? (o.settingOther||'Other') : o.setting;
+    const nv = ovenVals(o), ov = (td && td.ovenChanged[o.id]) ? ovenVals(td.ovenChanged[o.id]) : null;
+    const old = k => (ov && ov[k] !== nv[k]) ? ` <span class="chg-old">${escHtml(ov[k] || '—')}</span>` : '';
     const bits = [];
-    if(o.temp) bits.push(`<span><b>Oven temp</b>${escHtml(String(o.temp))}°${escHtml(o.tempUnit||'C')}</span>`);
-    if(fn) bits.push(`<span><b>Oven function</b>${escHtml(fn)}</span>`);
-    if(o.time) bits.push(`<span><b>Bake time</b>${escHtml(String(o.time))} ${escHtml(o.timeUnit||'min')}</span>`);
+    if(nv.temp) bits.push(`<span><b>Oven temp</b>${escHtml(nv.temp)}${old('temp')}</span>`);
+    if(nv.fn) bits.push(`<span><b>Oven function</b>${escHtml(nv.fn)}${old('fn')}</span>`);
+    if(nv.time) bits.push(`<span><b>Bake time</b>${escHtml(nv.time)}${old('time')}</span>`);
+    if(td && td.ovenNew[o.id]) bits.push(`<span class="chg-tag">new</span>`);
     return `<div class="comp-oven">${bits.join('')}</div>`;
-  }).join('');
+  }).join('') + ghosts.map(o=>{ const v = ovenVals(o); return `<div class="comp-oven chg-ghost"><span class="chg-old">${escHtml([v.temp, v.fn, v.time].filter(Boolean).join(' · '))}</span> <span class="chg-tag">removed</span></div>`; }).join('');
 }
 function firstGroupOfCid(groups, cid){ return groups.find(g=>g.cid===cid); }
 function buildComponent(srcRec, vid, scale, nameOverride){
@@ -5072,11 +5115,12 @@ function expandTokenOf(name){
   return data.recipes.some(x=>x.id===lk.rid) ? lk : null;
 }
 function ingredientsBodyHTML(r, editing){
-  const groups = activeIngredientGroups(r);
+  const _C = testCtx(r, editing);
+  const groups = (_C && _C.past) ? _C.ingGroups : activeIngredientGroups(r);
   const factor = scaleFactor(r);
   const showGroupNames = groups.length > 1;
-  const tb = editing ? null : currentTestBase(r);
-  const td = tb ? diffTest(r, tb) : null;
+  const C = testCtx(r, editing);
+  const td = C ? C.td : null;
   const ghostLi = b => `<li class="ing-item chg-ghost"><div class="ing-static"><span class="chg-old">${escHtml(fmtAmtUnit(b.a,b.u,factor))}${b.n?' '+escHtml(b.n):''}</span> <span class="chg-tag">removed</span></div></li>`;
 
   const renderGroup = (group) => {
@@ -5160,6 +5204,7 @@ function wireIngredients(r, editing){
   }
   document.querySelectorAll('.ing-check').forEach(btn=>{
     btn.addEventListener('click', ()=>{
+      if(state.viewTest) return;
       const { item } = findItemAndGroup(btn.dataset.id);
       if(item){ item.checked = !item.checked; refreshBody(r); }
     });
@@ -5268,22 +5313,30 @@ function wireIngredients(r, editing){
 /* ---------- instructions ---------- */
 function ovenBlockHTML(r, editing){
   if(!r.sectionsEnabled.oven) return '';
-  const allRows = activeOvenRows(r);
+  const C = testCtx(r, editing);
+  const allRows = (C && C.past) ? C.oven : activeOvenRows(r);
   const rows = editing ? allRows : allRows.filter(o=>!o.cid);   // component oven settings show under their component, once
   const showLabels = rows.length > 1 || (editing && allRows.some(o=>o.cid));
 
   if(!editing){
+    const td = C ? C.td : null;
+    const oldOf = id => (td && td.ovenChanged[id]) ? ovenVals(td.ovenChanged[id]) : null;
     const rowsHtml = rows.map(oven=>{
       const parts = [];
-      if(oven.temp) parts.push(`<div><b>Oven temp</b>${oven.temp}°${oven.tempUnit}</div>`);
-      const settingLabel = oven.setting === 'Other' ? (oven.settingOther||'Other') : oven.setting;
-      if(settingLabel) parts.push(`<div><b>Oven function</b>${escHtml(settingLabel)}</div>`);
-      if(oven.time) parts.push(`<div><b>Bake time</b>${escHtml(String(oven.time))} ${oven.timeUnit}</div>`);
+      const nv = ovenVals(oven), ov = oldOf(oven.id);
+      const old = k => (ov && ov[k] !== nv[k]) ? ` <span class="chg-old">${escHtml(ov[k] || '—')}</span>` : '';
+      if(nv.temp) parts.push(`<div><b>Oven temp</b>${escHtml(nv.temp)}${old('temp')}</div>`);
+      else if(ov && ov.temp) parts.push(`<div><b>Oven temp</b><span class="chg-old">${escHtml(ov.temp)}</span></div>`);
+      if(nv.fn) parts.push(`<div><b>Oven function</b>${escHtml(nv.fn)}${old('fn')}</div>`);
+      if(nv.time) parts.push(`<div><b>Bake time</b>${escHtml(nv.time)}${old('time')}</div>`);
+      else if(ov && ov.time) parts.push(`<div><b>Bake time</b><span class="chg-old">${escHtml(ov.time)}</span></div>`);
+      if(td && td.ovenNew[oven.id]) parts.push(`<div><span class="chg-tag">new</span></div>`);
       if(parts.length===0) return '';
       const label = (showLabels && oven.label) ? `<div class="oven-row-label">${escHtml(oven.label)}</div>` : '';
       return `<div class="oven-row-group">${label}<div class="oven-static">${parts.join('')}</div></div>`;
     }).join('');
-    return rowsHtml ? `<div id="ovenStaticWrap">${rowsHtml}</div>` : '';
+    const ghosts = td ? td.ovenRemoved.filter(o=>!o.cid).map(o=>{ const v = ovenVals(o); return `<div class="oven-row-group chg-ghost"><div class="oven-static"><div><span class="chg-old">${escHtml([v.temp, v.fn, v.time].filter(Boolean).join(' · '))}</span> <span class="chg-tag">removed</span></div></div></div>`; }).join('') : '';
+    return (rowsHtml || ghosts) ? `<div id="ovenStaticWrap">${rowsHtml}${ghosts}</div>` : '';
   }
 
   const rowsHtml = rows.map((oven,idx)=>`
@@ -5485,10 +5538,10 @@ function wireEquipmentBlock(r, editing){
 }
 
 function instructionsGroupsHTML(r, editing){
-  const groups = activeInstructionGroups(r);
+  const C = testCtx(r, editing);
+  const groups = (C && C.past) ? C.insGroups : activeInstructionGroups(r);
   const showGroupNames = groups.length > 1;
-  const tb = editing ? null : currentTestBase(r);
-  const td = tb ? diffTest(r, tb) : null;
+  const td = C ? C.td : null;
   const insGhost = b => `<li class="instr-item chg-ghost"><div class="instr-content-col"><div class="instr-static"><span class="chg-old">${renderInstructionText(b.t)}</span> <span class="chg-tag">removed</span></div></div></li>`;
 
   const renderGroup = (group) => {
@@ -5608,6 +5661,7 @@ function wireInstructions(r, editing){
   });
   document.querySelectorAll('.instr-check').forEach(btn=>{
     btn.addEventListener('click', ()=>{
+      if(state.viewTest) return;
       const item = flatInstructions(r).find(x=>x.id===btn.dataset.id);
       if(item){ item.checked = !item.checked; markDirty(); refreshBody(r); }
     });
