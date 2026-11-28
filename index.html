@@ -3585,19 +3585,25 @@ function takeTestSnap(r){
   return { ing, ins, ingGroups, insGroups, oven };
 }
 /* Turn a snapshot back into group/row objects the normal renderers can draw. */
-function snapView(snap){
-  const mkGroups = (groups, map, kind)=>{
+function snapView(snap, r){
+  const mkGroups = (groups, map, kind, live)=>{
     let gs = groups;
-    if(!gs){   // older snapshot without group order: rebuild from item -> group links
+    if(!gs){   // v70 snapshot without group order: rebuild from item -> group links, names from the snapshot or the live group
       const byG = {}; Object.keys(map).forEach(id=>{ (byG[map[id].g] = byG[map[id].g] || []).push(id); });
-      gs = Object.keys(byG).map(gid=>({ id:gid, name:'', items:byG[gid] }));
+      gs = Object.keys(byG).map(gid=>{
+        const lg = (live||[]).find(g=>g.id===gid) || {};
+        const nm = map[byG[gid][0]].gn;
+        return { id:gid, name:(nm != null && nm !== '') ? nm : (lg.name||''), cid:lg.cid||null, src:lg.src||null, items:byG[gid] };
+      });
     }
     return gs.map(g=>({ id:g.id, name:g.name||'', cid:g.cid||null, src:g.src||null, items:(g.items||[]).filter(id=>map[id]).map(id=>{
       const x = map[id];
       return kind === 'ing' ? { id, name:x.n, amount:x.a, unit:x.u, optional:x.o, checked:false } : { id, text:x.t, images:[], checked:false };
     }) }));
   };
-  return { ingGroups: mkGroups(snap.ingGroups, snap.ing, 'ing'), insGroups: mkGroups(snap.insGroups, snap.ins, 'ins'), oven: snap.oven || [] };
+  return { ingGroups: mkGroups(snap.ingGroups, snap.ing, 'ing', r ? activeIngredientGroups(r) : null),
+           insGroups: mkGroups(snap.insGroups, snap.ins, 'ins', r ? activeInstructionGroups(r) : null),
+           oven: snap.oven || (r ? takeTestSnap(r).oven : []) };   // v70 snapshots have no oven data: show the current settings
 }
 function ovenVals(o){
   const fn = o.setting === 'Other' ? (o.settingOther||'Other') : (o.setting||'');
@@ -3617,6 +3623,7 @@ function diffTest(base, cur){
     if(c.t !== b.t) out.insChanged[id] = b;
   });
   Object.keys(base.ins).forEach(id=>{ if(!cur.ins[id]) out.insRemoved.push({ id, ...base.ins[id] }); });
+  if(!base.oven || !cur.oven) return out;   // v70 snapshots did not track oven settings
   const bo = {}; (base.oven||[]).forEach(o=>bo[o.id] = o);
   const co = {}; (cur.oven||[]).forEach(o=>co[o.id] = o);
   (cur.oven||[]).forEach(o=>{
@@ -3640,7 +3647,7 @@ function testCtx(r, editing){
   let v = state.viewTest; if(!v || v < 1 || v > m) v = null;
   if(v){
     const snap = tests[v-1].snap, base = v > 1 ? tests[v-2].snap : null;
-    return { past:true, v, ...snapView(snap), td: base ? diffTest(base, snap) : null };
+    return { past:true, v, ...snapView(snap, r), td: base ? diffTest(base, snap) : null };
   }
   return { past:false, v:null, td: m ? diffTest(tests[m-1].snap, takeTestSnap(r)) : null };
 }
