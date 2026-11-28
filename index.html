@@ -227,6 +227,7 @@
   .test-hist-item{ padding:10px 0; border-bottom:1px solid var(--hairline); }
   .test-hist-note{ font-style:italic; margin:4px 0; }
   .test-hist-list{ margin:6px 0 0 0; padding-left:18px; font-size:13.5px; }
+  .comp-saveas-opt{ display:block; padding:6px 0; font-size:14px; }
   .tile, .carousel-card{ position:relative; }
   .img-badges{ position:absolute; top:8px; right:8px; z-index:2; display:flex; flex-direction:row; gap:4px; }
   .img-badges .mini-badge{ width:22px; height:22px; margin:0; font-size:11.5px; background:rgba(255,255,255,0.94); box-shadow:0 1px 4px rgba(47,65,86,0.28); }
@@ -911,7 +912,7 @@
 /* =========================================================
    CONSTANTS
 ========================================================= */
-const APP_VERSION = "v71";
+const APP_VERSION = "v72";
 const DEFAULT_CATEGORIES = ["Dessert","Dinner","Bites","Drinks","Side Dishes","Batch Cooking"];
 const ACCENTS = ["#567C8D","#7A6C9D","#B08968","#6A8F85","#C07F7A","#5B6F99","#8C9A5B","#A8956F"];
 const OVEN_SETTINGS = ["With fan","Without fan","Turbo","Airfry","Other"];
@@ -5099,8 +5100,99 @@ function openComponentPicker(r, onDone){
   backdrop.querySelector('#compClose').addEventListener('click', ()=> safeRemoveModal(backdrop));
   backdrop.addEventListener('click', e=>{ if(e.target===backdrop) safeRemoveModal(backdrop); });
 }
+/* ---- Save an edited component as a new variant of its source, or as a new component recipe ---- */
+function openSaveComponentAs(r, cid){
+  const ig = activeIngredientGroups(r).filter(g=>g.cid===cid);
+  const sg = activeInstructionGroups(r).filter(g=>g.cid===cid);
+  if(!ig.length) return;
+  const src = ig[0].src || null;
+  const srcRec = src ? data.recipes.find(x=>x.id===src.rid) : null;
+  const oldLabel = (src && src.name) || (ig[0].name || 'Component');
+  const scale = (src && src.scale > 0) ? src.scale : 1;
+  const canVariant = !!srcRec;
+  removeAllModals();
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.innerHTML = `<div class="modal"><h3>Save "${escHtml(oldLabel)}" as…</h3>
+    <p class="hint" style="margin:0 0 10px;">Saves this component's current ingredients, steps and oven settings${scale!==1?` (scaled back from ×${scale} to the original size)`:''}. The original recipe stays as it is, and this component re-links to the new one.</p>
+    ${canVariant ? `<label class="comp-saveas-opt"><input type="radio" name="saveAsKind" value="variant" checked /> New variant of “${escHtml(srcRec.name||'Untitled')}”</label>` : ''}
+    <label class="comp-saveas-opt"><input type="radio" name="saveAsKind" value="recipe" ${canVariant?'':'checked'} /> New component recipe</label>
+    <input type="text" id="saveAsName" class="picker-search" style="margin:10px 0 12px;" placeholder="${canVariant?'Variant name (e.g. Less sweet)':'Recipe name'}" />
+    <div style="display:flex;gap:8px;"><button class="modal-close" id="saveAsCancel" style="margin:0;">Cancel</button><button class="rec-btn" id="saveAsOk" style="flex:1;padding:10px;font-size:14px;">Save</button></div></div>`;
+  document.body.appendChild(backdrop);
+  const nameInp = backdrop.querySelector('#saveAsName');
+  const kindOf = ()=> (backdrop.querySelector('input[name=saveAsKind]:checked')||{}).value || 'recipe';
+  const syncPlaceholder = ()=>{
+    nameInp.placeholder = kindOf()==='variant' ? 'Variant name (e.g. Less sweet)' : 'Recipe name';
+    if(!nameInp.value.trim() || nameInp.dataset.auto){ nameInp.value = kindOf()==='recipe' ? oldLabel : ''; nameInp.dataset.auto = '1'; }
+  };
+  backdrop.querySelectorAll('input[name=saveAsKind]').forEach(x=>x.addEventListener('change', syncPlaceholder));
+  nameInp.addEventListener('input', ()=>{ delete nameInp.dataset.auto; });
+  syncPlaceholder(); nameInp.focus();
+  backdrop.querySelector('#saveAsCancel').addEventListener('click', ()=> safeRemoveModal(backdrop));
+  backdrop.addEventListener('click', e=>{ if(e.target===backdrop) safeRemoveModal(backdrop); });
+  backdrop.querySelector('#saveAsOk').addEventListener('click', ()=>{
+    const name = nameInp.value.trim();
+    if(!name){ nameInp.focus(); return; }
+    const kind = kindOf();
+    // --- build the standalone copy at the original size ---
+    const norm = a => {
+      if(a === null || a === undefined || a === '' || isNaN(a) || scale === 1) return a;
+      const v = a / scale; return Math.abs(v) < 10 ? Math.round(v*100)/100 : Math.round(v*10)/10;
+    };
+    const stripName = n => { n = n || ''; const pre = oldLabel + ' – '; if(n === oldLabel) return ''; return n.startsWith(pre) ? n.slice(pre.length) : n; };
+    const single = ig.length === 1;
+    const newIng = ig.map(g=>({ id: uid(), name: single ? '' : stripName(g.name), items: g.items.map(it=>({ ...deepClone(it), id: uid(), checked:false, amount: norm(it.amount) })) }));
+    const newIns = sg.map(g=>({ id: uid(), name: (sg.length===1) ? '' : stripName(g.name), items: g.items.map(it=>({ ...deepClone(it), id: uid(), checked:false, images:(it.images||[]).map(im=>({...im, id: uid()})) })) }));
+    if(!newIns.length) newIns.push(makeInstructionGroup());
+    const ovenRows = activeOvenRows(r).filter(o=>o.cid===cid).map(o=>{ const c = { ...deepClone(o), id: uid(), label:'' }; delete c.cid; return c; });
+    const eqRows = activeEquipmentRows(r).filter(e=>e.cid===cid).map(e=>{ const c = { ...deepClone(e), id: uid() }; delete c.cid; return c; });
+    const hasOven = ovenRows.some(o=>o.temp||o.time), hasEq = eqRows.length > 0;
+    let target, vid = null, newLabel;
+    if(kind === 'variant' && srcRec){
+      const v = {
+        id: uid(), name,
+        images: (srcRec.images||[]).map(im=>({...im, id: uid()})),
+        ingredientGroups: newIng, instructionGroups: newIns,
+        ovenRows: ovenRows.length ? ovenRows : [makeOvenRow()],
+        equipmentRows: eqRows.length ? eqRows : [makeEquipmentRow()],
+        ...copyLeftFrom(rawOf(srcRec))
+      };
+      srcRec.variants = srcRec.variants || [];
+      srcRec.variants.push(v);
+      if(hasOven){ srcRec.sectionsEnabled = srcRec.sectionsEnabled || {}; srcRec.sectionsEnabled.oven = true; }
+      if(hasEq){ srcRec.sectionsEnabled = srcRec.sectionsEnabled || {}; srcRec.sectionsEnabled.equipment = true; }
+      vid = v.id; target = srcRec;
+      newLabel = (srcRec.name||'Untitled').trim() + ' – ' + name;
+      logActivity('edited', srcRec, `Variant "${name}" created from a component in "${rawOf(r).name||'Untitled'}"`);
+    } else {
+      const nr = blankRecipe();
+      nr.name = name; nr.isComponent = true;
+      if(srcRec){ nr.categories = (srcRec.categories||[]).slice(); if(srcRec.yield) nr.yield = deepClone(srcRec.yield); }
+      nr.ingredientGroups = newIng; nr.instructionGroups = newIns;
+      nr.ovenRows = ovenRows.length ? ovenRows : [makeOvenRow()];
+      nr.equipmentRows = eqRows.length ? eqRows : [makeEquipmentRow()];
+      nr.sectionsEnabled.oven = hasOven; nr.sectionsEnabled.equipment = hasEq;
+      data.recipes.push(nr);
+      target = nr; newLabel = name;
+      logActivity('created', nr, `Created from a component in "${rawOf(r).name||'Untitled'}"`);
+    }
+    // --- re-link this component to the new recipe/variant and rename its headings ---
+    const rename = n => (n === oldLabel) ? newLabel : (n && n.startsWith(oldLabel + ' – ') ? newLabel + n.slice(oldLabel.length) : n);
+    const newSrc = { rid: target.id, vid, name: newLabel, scale };
+    ig.forEach(g=>{ g.src = newSrc; g.name = rename(g.name); });
+    sg.forEach(g=>{ g.src = newSrc; g.name = rename(g.name); });
+    activeOvenRows(r).forEach(o=>{ if(o.cid === cid) o.label = newLabel; });
+    markDirty();
+    safeRemoveModal(backdrop);
+    refreshBody(r);
+  });
+}
 function wireComponentActions(r){
-  document.querySelectorAll('.comp-resync-btn').forEach(btn=>{
+  document.querySelectorAll('.comp-saveas-btn').forEach(btn=>{
+    btn.addEventListener('click', e=>{ e.stopPropagation(); openSaveComponentAs(r, btn.dataset.cid); });
+  });
+  document.querySelectorAll('.comp-resync-btn:not(.comp-saveas-btn)').forEach(btn=>{
     btn.addEventListener('click', ()=>{
       const cid = btn.dataset.cid;
       const g = activeIngredientGroups(r).find(x=>x.cid===cid);
@@ -5182,7 +5274,7 @@ function ingredientsBodyHTML(r, editing){
         <input type="text" class="ing-group-name-input" data-group="${group.id}" placeholder="Component name" value="${escAttr(group.name)}" />
         ${grpMoveBtns('ing', group, groups)}
         <button class="row-del ing-group-del" data-group="${group.id}" title="Remove this list">${ICON.trash}</button>
-      </div>${(group.cid && group.src && group === firstGroupOfCid(groups, group.cid)) ? `<div class="comp-from">From: ${escHtml(group.src.name||'recipe')} <button class="comp-resync-btn" data-cid="${escAttr(group.cid)}">Re-sync</button></div>` : ''}` : '';
+      </div>${(group.cid && group.src && group === firstGroupOfCid(groups, group.cid)) ? `<div class="comp-from">From: ${escHtml(group.src.name||'recipe')} <button class="comp-resync-btn" data-cid="${escAttr(group.cid)}">Re-sync</button> <button class="comp-resync-btn comp-saveas-btn" data-cid="${escAttr(group.cid)}">Save as…</button></div>` : ((group.cid && !group.src && group === firstGroupOfCid(groups, group.cid)) ? `<div class="comp-from">Component <button class="comp-resync-btn comp-saveas-btn" data-cid="${escAttr(group.cid)}">Save as…</button></div>` : '')}` : '';
     return `${groupHeader}
       <ul class="ing-list" data-group="${group.id}">${rows}</ul>
       <button class="add-row-btn addIngRowBtn" data-group="${group.id}">${ICON.plus} Add ingredient</button>`;
