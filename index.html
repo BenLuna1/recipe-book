@@ -207,6 +207,24 @@
     cursor:pointer;
     transition: box-shadow .15s, transform .1s;
   }
+  .test-bar{ margin:14px 0 6px 0; padding:10px 12px; border:1px dashed var(--accent); border-radius:var(--radius-m); background:rgba(86,124,141,0.06); }
+  .test-bar-row{ display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; }
+  .test-bar-title{ font-weight:700; color:var(--accent-deep); font-size:14px; }
+  .test-bar-sub{ font-size:12px; color:var(--ink-faint); }
+  .test-bar-hint{ font-size:12px; color:var(--ink-faint); margin-top:4px; }
+  .test-note{ width:100%; box-sizing:border-box; margin-top:8px; padding:7px 10px; border:1px solid var(--hairline-strong); border-radius:10px; background:var(--paper-raised); color:var(--ink); font-size:14px; }
+  .test-bar-actions{ display:flex; gap:8px; margin-top:8px; }
+  .test-start-btn, .test-hist-btn{ border:1px solid var(--accent); background:none; color:var(--accent-deep); border-radius:999px; padding:5px 12px; font-size:12.5px; margin-top:6px; }
+  .test-bar-actions .test-start-btn, .test-bar-actions .test-hist-btn{ margin-top:0; }
+  .test-start-btn{ background:var(--accent); color:var(--on-accent); }
+  .chg-old{ text-decoration:line-through; color:var(--ink-faint); opacity:0.85; font-size:0.92em; }
+  .chg-old-block{ margin-top:2px; }
+  .chg-ghost{ opacity:0.8; }
+  .chg-tag{ font-size:10px; font-weight:700; letter-spacing:0.04em; text-transform:uppercase; color:var(--accent-deep); border:1px solid var(--accent); border-radius:999px; padding:1px 6px; }
+  .test-hist{ max-height:60vh; overflow-y:auto; }
+  .test-hist-item{ padding:10px 0; border-bottom:1px solid var(--hairline); }
+  .test-hist-note{ font-style:italic; margin:4px 0; }
+  .test-hist-list{ margin:6px 0 0 0; padding-left:18px; font-size:13.5px; }
   .tile, .carousel-card{ position:relative; }
   .img-badges{ position:absolute; top:8px; right:8px; z-index:2; display:flex; flex-direction:row; gap:4px; }
   .img-badges .mini-badge{ width:22px; height:22px; margin:0; font-size:11.5px; background:rgba(255,255,255,0.94); box-shadow:0 1px 4px rgba(47,65,86,0.28); }
@@ -891,7 +909,7 @@
 /* =========================================================
    CONSTANTS
 ========================================================= */
-const APP_VERSION = "v69";
+const APP_VERSION = "v70";
 const DEFAULT_CATEGORIES = ["Dessert","Dinner","Bites","Drinks","Side Dishes","Batch Cooking"];
 const ACCENTS = ["#567C8D","#7A6C9D","#B08968","#6A8F85","#C07F7A","#5B6F99","#8C9A5B","#A8956F"];
 const OVEN_SETTINGS = ["With fan","Without fan","Turbo","Airfry","Other"];
@@ -2715,6 +2733,7 @@ function renderBookPages(r){
   `;
   const ovenHtmlForSplit = ovenBlockHTML(r, false);
   rightContainer.innerHTML = `
+    ${testBarHTML(r)}
     ${sectionHTML('ingredients','Ingredients', ingredientsBodyHTML(r, false), false, yieldCompactHTML(r))}
     ${ovenHtmlForSplit ? sectionHTML('ovenSettings','Oven settings', ovenHtmlForSplit, false) : ''}
     ${sectionHTML('instructions','Instructions', instructionsGroupsHTML(r, false), false)}
@@ -2723,6 +2742,7 @@ function renderBookPages(r){
   wireSectionToggles();
   wireYieldAndVariant(r, false);
   wireIngredients(r, false);
+  wireTestBar(r);
   wireInstructions(r, false);
   wireSourceSection(r, false);
   wireReferenceRow(r, false);
@@ -3534,6 +3554,119 @@ function LP(r){
     set(t,k,val){ if(LEFT_KEYS.includes(k)) v[k]=val; else t[k]=val; return true; }
   });
 }
+/* ---------- Test iterations (recipes marked Testing) ----------
+   Each variant/base keeps `tests`: [{n, at, note, start:{ing, ins}}]. `start` is a snapshot of the
+   ingredients and steps when that test began. The card shows the current recipe against the latest
+   test's snapshot: new value normal, old value struck through and grayed. */
+function testHolder(r){ r = rawOf(r); return activeVariantObj(r) || r; }
+function testsOf(r){ const h = testHolder(r); if(!Array.isArray(h.tests)) h.tests = []; return h.tests; }
+function ingAmt(i){ return (i.amount === '' || i.amount == null || isNaN(i.amount)) ? null : Number(i.amount); }
+function takeTestBase(r){
+  const ing = {}, ins = {};
+  activeIngredientGroups(r).forEach(g=>(g.items||[]).forEach(i=>{ ing[i.id] = { n:i.name||'', a:ingAmt(i), u:i.unit||'', o:!!i.optional, g:g.id, gn:g.name||'' }; }));
+  activeInstructionGroups(r).forEach(g=>(g.items||[]).forEach(i=>{ ins[i.id] = { t:i.text||'', g:g.id, gn:g.name||'' }; }));
+  return { ing, ins };
+}
+function currentTestBase(r){
+  if(!r.testing) return null;
+  const t = testsOf(r);
+  return t.length ? t[t.length-1].start : null;
+}
+/* Compare a snapshot to the current ingredients/steps (or to another snapshot `to`). */
+function diffTest(r, base, to){
+  const cur = to || takeTestBase(r);
+  const out = { ingChanged:{}, ingNew:{}, ingRemoved:[], insChanged:{}, insNew:{}, insRemoved:[] };
+  Object.keys(cur.ing).forEach(id=>{
+    const c = cur.ing[id], b = base.ing[id];
+    if(!b){ if(c.n.trim() || c.a !== null) out.ingNew[id] = c; return; }
+    if(c.a !== b.a || c.u !== b.u || c.n !== b.n || c.o !== b.o) out.ingChanged[id] = b;
+  });
+  Object.keys(base.ing).forEach(id=>{ if(!cur.ing[id]) out.ingRemoved.push({ id, ...base.ing[id] }); });
+  Object.keys(cur.ins).forEach(id=>{
+    const c = cur.ins[id], b = base.ins[id];
+    if(!b){ if(c.t.trim()) out.insNew[id] = c; return; }
+    if(c.t !== b.t) out.insChanged[id] = b;
+  });
+  Object.keys(base.ins).forEach(id=>{ if(!cur.ins[id]) out.insRemoved.push({ id, ...base.ins[id] }); });
+  return out;
+}
+function diffCount(d){
+  return Object.keys(d.ingChanged).length + Object.keys(d.ingNew).length + d.ingRemoved.length
+       + Object.keys(d.insChanged).length + Object.keys(d.insNew).length + d.insRemoved.length;
+}
+function fmtAmtUnit(a, u, factor){ return (a === null ? '' : formatAmount(a * (factor||1))) + (u ? ' ' + u : ''); }
+function shortDate(t){ try{ return new Date(t).toLocaleDateString(undefined, { day:'numeric', month:'short' }); }catch(e){ return ''; } }
+function testBarHTML(r){
+  if(!r.testing) return '';
+  const tests = testsOf(r);
+  const cur = tests[tests.length-1];
+  if(!cur){
+    return `<div class="test-bar"><div class="test-bar-row"><span class="test-bar-title">Testing</span><button class="test-start-btn" data-test-start>Start Test #1</button></div><div class="test-bar-hint">Starts tracking your changes to ingredients and steps.</div></div>`;
+  }
+  const changes = diffCount(diffTest(r, cur.start));
+  return `<div class="test-bar">
+    <div class="test-bar-row"><span class="test-bar-title">Test #${cur.n}</span><span class="test-bar-sub">since ${escHtml(shortDate(cur.at))} · ${changes} change${changes===1?'':'s'}</span></div>
+    <input type="text" class="test-note" data-test-note placeholder="Note for this test (e.g. too sweet)" value="${escAttr(cur.note||'')}" />
+    <div class="test-bar-actions"><button class="test-start-btn" data-test-start>Start Test #${cur.n+1}</button><button class="test-hist-btn" data-test-history>History</button></div>
+  </div>`;
+}
+function wireTestBar(r){
+  document.querySelectorAll('[data-test-start]').forEach(btn=>btn.addEventListener('click', ()=>{
+    const tests = testsOf(r);
+    const cur = tests[tests.length-1];
+    if(cur && diffCount(diffTest(r, cur.start)) === 0 && !(cur.note||'').trim()){
+      if(!confirm(`Test #${cur.n} has no changes or note yet. Start Test #${cur.n+1} anyway?`)) return;
+    }
+    tests.push({ n: tests.length+1, at: Date.now(), note: '', start: takeTestBase(r) });
+    markDirty();
+    refreshBody(r);
+  }));
+  document.querySelectorAll('[data-test-note]').forEach(inp=>inp.addEventListener('input', ()=>{
+    const tests = testsOf(r); const cur = tests[tests.length-1];
+    if(cur){ cur.note = inp.value; markDirty(); }
+  }));
+  document.querySelectorAll('[data-test-history]').forEach(btn=>btn.addEventListener('click', ()=> openTestHistory(r)));
+}
+function testChangeLines(base, d){
+  const lines = [];
+  const nm = x => escHtml((x.n||'').trim() || 'ingredient');
+  Object.keys(d.ingChanged).forEach(id=>{
+    const b = d.ingChanged[id], c = d._cur.ing[id];
+    const parts = [];
+    if(c.a !== b.a || c.u !== b.u) parts.push(`${escHtml(fmtAmtUnit(b.a,b.u)||'—')} → ${escHtml(fmtAmtUnit(c.a,c.u)||'—')}`);
+    if(c.n !== b.n) parts.push(`renamed from “${escHtml(b.n)}”`);
+    if(c.o !== b.o) parts.push(c.o ? 'now optional' : 'no longer optional');
+    lines.push(`<b>${nm(c)}</b>: ${parts.join(', ')}`);
+  });
+  Object.keys(d.ingNew).forEach(id=>{ const c = d.ingNew[id]; lines.push(`Added: <b>${nm(c)}</b> ${escHtml(fmtAmtUnit(c.a,c.u))}`); });
+  d.ingRemoved.forEach(b=> lines.push(`Removed: <b>${nm(b)}</b> ${escHtml(fmtAmtUnit(b.a,b.u))}`));
+  const cut = t => { t = String(t).replace(/\*\*|__|\[\[[^\]:]*:?|\]\]/g,''); return escHtml(t.length > 110 ? t.slice(0,110) + '…' : t); };
+  Object.keys(d.insChanged).forEach(id=> lines.push(`Step edited: <span class="chg-old">${cut(d.insChanged[id].t)}</span> → ${cut(d._cur.ins[id].t)}`));
+  Object.keys(d.insNew).forEach(id=> lines.push(`Step added: ${cut(d.insNew[id].t)}`));
+  d.insRemoved.forEach(b=> lines.push(`Step removed: <span class="chg-old">${cut(b.t)}</span>`));
+  return lines;
+}
+function openTestHistory(r){
+  const tests = testsOf(r);
+  const live = takeTestBase(r);
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  const items = tests.map((t, i)=>{
+    const endSnap = (i < tests.length-1) ? tests[i+1].start : live;
+    const d = diffTest(r, t.start, endSnap); d._cur = endSnap;
+    const lines = testChangeLines(t.start, d);
+    return `<div class="test-hist-item">
+      <div class="test-hist-head"><b>Test #${t.n}</b> <span class="test-bar-sub">${escHtml(shortDate(t.at))}${i===tests.length-1?' · current':''}</span></div>
+      ${t.note ? `<div class="test-hist-note">${escHtml(t.note)}</div>` : ''}
+      ${lines.length ? `<ul class="test-hist-list">${lines.map(l=>`<li>${l}</li>`).join('')}</ul>` : `<div class="test-bar-sub">${i===0 && i===tests.length-1 ? 'No changes yet.' : 'No changes recorded.'}</div>`}
+    </div>`;
+  }).reverse().join('');
+  backdrop.innerHTML = `<div class="modal"><h3>Test history</h3><div class="test-hist">${items || '<p class="hint">No tests yet.</p>'}</div><p class="hint">Each test lists what changed while it was running, compared with how the recipe looked when it started.</p><button class="modal-close" id="closeModal">Done</button></div>`;
+  removeAllModals();
+  document.body.appendChild(backdrop);
+  backdrop.querySelector('#closeModal').addEventListener('click', ()=> backdrop.remove());
+  backdrop.addEventListener('click', e=>{ if(e.target === backdrop) backdrop.remove(); });
+}
 function activeVariantObj(r){
   if(r.activeVariant === 'standard') return null;
   return (r.variants||[]).find(v=>v.id===r.activeVariant) || null;
@@ -4072,6 +4205,7 @@ function duplicateRecipe(r){
   clone.name = 'Copy of ' + (r.name || 'Untitled');
   clone.archived = false;
   clone.quickNotes = [];
+  clone.tests = [];
   clone.images = (clone.images||[]).map(img=>({...img, id: uid()}));
   clone.ingredientGroups = clone.ingredientGroups.map(g=>({...g, id: uid(), items: g.items.map(i=>({...i, id: uid()}))}));
   clone.instructionGroups = clone.instructionGroups.map(g=>({...g, id: uid(), items: g.items.map(i=>({...i, id: uid(), images:(i.images||[]).map(img=>({...img,id:uid()}))}))}));
@@ -4082,7 +4216,7 @@ function duplicateRecipe(r){
   clone.equipmentRows = (clone.equipmentRows||[]).map(i=>({...i, id: uid()}));
   clone.referenceImages = (clone.referenceImages||[]).map(i=>({...i, id: uid()}));
   clone.variants = (clone.variants||[]).map(v=>({
-    ...v, id: uid(),
+    ...v, id: uid(), tests: [],
     images: (v.images||[]).map(img=>({...img, id: uid()})),
     ingredientGroups: v.ingredientGroups.map(g=>({...g, id: uid(), items: g.items.map(i=>({...i, id: uid()}))})),
     instructionGroups: v.instructionGroups.map(g=>({...g, id: uid(), items: g.items.map(i=>({...i, id: uid()}))})),
@@ -4145,6 +4279,7 @@ function renderRecipeBody(r){
       ${variantRowHTML(r, editing)}
     </div>
 
+    ${editing ? '' : testBarHTML(r)}
     ${sectionHTML('ingredients','Ingredients', ingredientsBodyHTML(r, editing), false, editing ? '' : yieldCompactHTML(r))}
     ${sectionHTML('instructions','Instructions', instructionsBodyHTML(r, editing), false)}
     ${(r.sectionsEnabled.storage) ? sectionHTML('storage','Storage instructions', storageBodyHTML(r, editing), editing) : ''}
@@ -4170,6 +4305,7 @@ function renderRecipeBody(r){
   wireYieldAndVariant(r, editing);
   wireIngredients(r, editing);
   wireInstructions(r, editing);
+  wireTestBar(r);
   wireSourceSection(r, editing);
   wireReferenceRow(r, editing);
   if(editing) wireNutritionEdit(r);
@@ -4939,21 +5075,33 @@ function ingredientsBodyHTML(r, editing){
   const groups = activeIngredientGroups(r);
   const factor = scaleFactor(r);
   const showGroupNames = groups.length > 1;
+  const tb = editing ? null : currentTestBase(r);
+  const td = tb ? diffTest(r, tb) : null;
+  const ghostLi = b => `<li class="ing-item chg-ghost"><div class="ing-static"><span class="chg-old">${escHtml(fmtAmtUnit(b.a,b.u,factor))}${b.n?' '+escHtml(b.n):''}</span> <span class="chg-tag">removed</span></div></li>`;
 
   const renderGroup = (group) => {
     const list = group.items;
     if(!editing){
       const renderItem = (item) => {
         const amt = item.amount !== null && item.amount !== '' && !isNaN(item.amount) ? formatAmount(item.amount * factor) : '';
+        let oldAmt = '', oldName = '', newTag = '';
+        if(td){
+          const b = td.ingChanged[item.id];
+          if(b){
+            if(b.a !== ingAmt(item) || b.u !== (item.unit||'')) oldAmt = fmtAmtUnit(b.a, b.u, factor) || '—';
+            if(b.n !== (item.name||'')) oldName = b.n;
+          } else if(td.ingNew[item.id]) newTag = '<span class="chg-tag">new</span>';
+        }
         return `<li class="ing-item">
           <button class="ing-check ${item.checked?'checked':''}" data-id="${item.id}">${ICON.check}</button>
-          <div class="ing-static">${amt?`<span class="amt ing-static-name${item.checked?' checked':''}">${escHtml(amt)}${item.unit?' '+escHtml(item.unit):''}</span> `:''}<span class="ing-static-name${item.checked?' checked':''}">${parseAllLinks(item.name)}</span></div>
+          <div class="ing-static">${amt?`<span class="amt ing-static-name${item.checked?' checked':''}">${escHtml(amt)}${item.unit?' '+escHtml(item.unit):''}</span> `:''}${oldAmt?`<span class="chg-old">${escHtml(oldAmt)}</span> `:''}<span class="ing-static-name${item.checked?' checked':''}">${parseAllLinks(item.name)}</span>${oldName?` <span class="chg-old">${escHtml(oldName)}</span>`:''}${newTag?' '+newTag:''}</div>
         </li>`;
       };
       const required = list.filter(i=>!i.optional);
       const optional = list.filter(i=>i.optional);
       let html = showGroupNames ? `<div class="ing-group-label">${compTitleHTML(group)}</div>` : '';
-      html += `<ul class="ing-list">${required.map(renderItem).join('')}</ul>`;
+      const ghosts = td ? td.ingRemoved.filter(b=>b.g === group.id).map(ghostLi).join('') : '';
+      html += `<ul class="ing-list">${required.map(renderItem).join('')}${ghosts}</ul>`;
       if(optional.length){
         html += `<div class="pantry-sublabel" style="margin-top:14px;">Optional</div><ul class="ing-list">${optional.map(renderItem).join('')}</ul>`;
       }
@@ -4990,6 +5138,11 @@ function ingredientsBodyHTML(r, editing){
   };
 
   let html = groups.map(renderGroup).join(editing ? '<div style="height:6px"></div>' : '<div style="height:4px"></div>');
+  if(td){
+    const gids = new Set(groups.map(g=>g.id));
+    const orphans = td.ingRemoved.filter(b=>!gids.has(b.g));
+    if(orphans.length) html += `<div class="ing-group-label">Removed</div><ul class="ing-list">${orphans.map(ghostLi).join('')}</ul>`;
+  }
   if(editing){
     html += `<button class="add-row-btn" id="addIngGroupBtn" style="margin-top:12px;">${ICON.plus} Add ingredient list</button>
       <button class="add-row-btn" id="addComponentBtn" style="margin-top:8px;">${ICON.layers} Add component (from a recipe)</button>`;
@@ -5334,6 +5487,9 @@ function wireEquipmentBlock(r, editing){
 function instructionsGroupsHTML(r, editing){
   const groups = activeInstructionGroups(r);
   const showGroupNames = groups.length > 1;
+  const tb = editing ? null : currentTestBase(r);
+  const td = tb ? diffTest(r, tb) : null;
+  const insGhost = b => `<li class="instr-item chg-ghost"><div class="instr-content-col"><div class="instr-static"><span class="chg-old">${renderInstructionText(b.t)}</span> <span class="chg-tag">removed</span></div></div></li>`;
 
   const renderGroup = (group) => {
     const list = group.items;
@@ -5344,11 +5500,12 @@ function instructionsGroupsHTML(r, editing){
         <li class="instr-item">
           <button class="instr-check ${item.checked?'checked':''}" data-id="${item.id}">${ICON.check}</button>
           <div class="instr-content-col">
-            <div class="instr-static"><span class="instr-num-inline">${i+1}.</span> <span class="${item.checked?'instr-done':''}">${renderInstructionText(item.text)}</span></div>
+            <div class="instr-static"><span class="instr-num-inline">${i+1}.</span> <span class="${item.checked?'instr-done':''}">${renderInstructionText(item.text)}</span>${(td && td.insNew[item.id]) ? ' <span class="chg-tag">new</span>' : ''}</div>
+            ${(td && td.insChanged[item.id]) ? `<div class="instr-static chg-old chg-old-block">${renderInstructionText(td.insChanged[item.id].t)}</div>` : ''}
             ${photoGrid}
           </div>
         </li>`;
-      }).join('');
+      }).join('') + (td ? td.insRemoved.filter(b=>b.g === group.id).map(insGhost).join('') : '');
       const label = showGroupNames ? `<div class="ing-group-label">${compTitleHTML(group)}</div>` : '';
       const compOven = (group.cid && group === firstGroupOfCid(groups, group.cid)) ? componentOvenHTML(r, group.cid) : '';
       return `${label}${compOven}<ul class="instr-list">${rows}</ul>`;
@@ -5394,6 +5551,11 @@ function instructionsGroupsHTML(r, editing){
   };
 
   let bodyHtml = groups.map(renderGroup).join(editing ? '<div style="height:6px"></div>' : '<div style="height:4px"></div>');
+  if(td){
+    const gids = new Set(groups.map(g=>g.id));
+    const orphans = td.insRemoved.filter(b=>!gids.has(b.g));
+    if(orphans.length) bodyHtml += `<div class="ing-group-label">Removed</div><ul class="instr-list">${orphans.map(insGhost).join('')}</ul>`;
+  }
   if(editing){
     bodyHtml += `<button class="add-row-btn" id="addInstrGroupBtn" style="margin-top:12px;">${ICON.plus} Add instruction list</button>`;
   }
